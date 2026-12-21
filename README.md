@@ -4,8 +4,9 @@
 > [`@erichll/pi-sandbox`](https://github.com/erichll/pi-packages/tree/main/packages/pi-sandbox)
 > 0.29.5 that adds `allowMachLookup` for `com.apple.TrustEvaluationAgent` and
 > `com.apple.trustd.agent` on macOS, so `/usr/bin/curl`, Apple Python, and Go
-> programs can verify TLS certificates inside the sandbox. Everything else is
-> unchanged.
+> programs can verify TLS certificates inside the sandbox. It also adds a
+> global-only `filesystem.additionalAllowWrite` list for explicit writable
+> paths such as a sandbox-only uv cache. Everything else is unchanged.
 
 `pi-sandbox` is a Linux and macOS process sandbox for Pi backed by Anthropic's
 `@anthropic-ai/sandbox-runtime`. It protects main-agent Bash commands and can
@@ -20,6 +21,7 @@ also run complete process-backed subagent trees inside independent sandboxes.
 - [Network domain policy](#network-domain-policy)
 - [Optional host IPC fallback](#optional-host-ipc-fallback)
 - [Additional trusted read paths](#additional-trusted-read-paths)
+- [Additional writable paths](#additional-writable-paths)
 - [Installation](#installation)
 - [Development](#development)
 - [Upstream](#upstream)
@@ -330,6 +332,27 @@ otherwise-denied home directory:
 paths extend the defaults; they do not replace the workspace, Node.js, or
 Sandbox Runtime read permissions. Keep entries as narrow as possible and
 prefer an exact executable path over allowing an entire bin directory.
+
+## Additional writable paths
+
+The trusted global configuration may add absolute paths that sandboxed commands
+can both read and write. This is intended for a shared cache directory such as
+a sandbox-only `uv` cache. Project configuration cannot add writable paths.
+
+```json
+{
+  "filesystem": {
+    "additionalAllowWrite": [
+      "/Users/you/.cache/uv-sandbox"
+    ]
+  }
+}
+```
+
+Entries must be absolute and the directory must already exist. A path cannot be
+`/`, the home directory, or an ancestor of the home directory. Deny rules
+(agent configuration, the installed package, and workspace secret write
+denials) still take precedence.
 
 Persistent built-in sessions support `start`, `follow_up`, `wait`, `status`,
 `stop`, and nested `handoff` operations. At most four sessions are live at

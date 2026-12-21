@@ -35,6 +35,7 @@ export type PiSandboxConfig = {
   };
   filesystem: {
     additionalAllowRead: readonly string[];
+    additionalAllowWrite: readonly string[];
   };
   network: NetworkConfig & { readonly strictAllowlist: boolean };
   hostIPC: HostIPCConfig;
@@ -55,6 +56,7 @@ export const DEFAULT_PI_SANDBOX_CONFIG: Readonly<PiSandboxConfig> = Object.freez
     }),
     filesystem: Object.freeze({
       additionalAllowRead: Object.freeze([]),
+      additionalAllowWrite: Object.freeze([]),
     }),
     network: Object.freeze({
       allowedDomains: Object.freeze([]),
@@ -135,6 +137,7 @@ export type PartialPiSandboxConfig = {
   };
   filesystem?: {
     additionalAllowRead?: readonly string[];
+    additionalAllowWrite?: readonly string[];
   };
   network?: Partial<NetworkConfig>;
   hostIPC?: Partial<HostIPCConfig>;
@@ -225,14 +228,17 @@ export function parsePiSandboxConfigRaw(value: unknown): PartialPiSandboxConfig 
     }
     rejectUnknownKeys(
       value.filesystem,
-      ["additionalAllowRead"],
+      ["additionalAllowRead", "additionalAllowWrite"],
       "filesystem",
     );
-    const additionalAllowRead = value.filesystem.additionalAllowRead;
-    if (additionalAllowRead !== undefined) {
+    const parsePathList = (
+      key: "additionalAllowRead" | "additionalAllowWrite",
+    ): string[] | undefined => {
+      const configured = value.filesystem[key];
+      if (configured === undefined) return undefined;
       if (
-        !Array.isArray(additionalAllowRead) ||
-        additionalAllowRead.some(
+        !Array.isArray(configured) ||
+        configured.some(
           (path) =>
             typeof path !== "string" ||
             path.trim() === "" ||
@@ -240,15 +246,17 @@ export function parsePiSandboxConfigRaw(value: unknown): PartialPiSandboxConfig 
         )
       ) {
         throw new Error(
-          "invalid pi-sandbox configuration: filesystem.additionalAllowRead must be an array of absolute paths",
+          `invalid pi-sandbox configuration: filesystem.${key} must be an array of absolute paths`,
         );
       }
-      parsedFilesystem = {
-        additionalAllowRead: [...new Set(additionalAllowRead)],
-      };
-    } else {
-      parsedFilesystem = {};
-    }
+      return [...new Set(configured)];
+    };
+    const additionalAllowRead = parsePathList("additionalAllowRead");
+    const additionalAllowWrite = parsePathList("additionalAllowWrite");
+    parsedFilesystem = {
+      ...(additionalAllowRead !== undefined ? { additionalAllowRead } : {}),
+      ...(additionalAllowWrite !== undefined ? { additionalAllowWrite } : {}),
+    };
   }
 
   let parsedNetwork: PartialPiSandboxConfig["network"] | undefined;
@@ -419,6 +427,10 @@ function resolvePiSandboxConfig(raw: PartialPiSandboxConfig): PiSandboxConfig {
         ...(raw.filesystem?.additionalAllowRead ??
           DEFAULT_PI_SANDBOX_CONFIG.filesystem.additionalAllowRead),
       ],
+      additionalAllowWrite: [
+        ...(raw.filesystem?.additionalAllowWrite ??
+          DEFAULT_PI_SANDBOX_CONFIG.filesystem.additionalAllowWrite),
+      ],
     },
     network: {
       strictAllowlist: raw.network?.strictAllowlist ?? false,
@@ -452,6 +464,9 @@ function defaultPiSandboxConfig(): PiSandboxConfig {
     filesystem: {
       additionalAllowRead: [
         ...DEFAULT_PI_SANDBOX_CONFIG.filesystem.additionalAllowRead,
+      ],
+      additionalAllowWrite: [
+        ...DEFAULT_PI_SANDBOX_CONFIG.filesystem.additionalAllowWrite,
       ],
     },
     network: {
@@ -547,6 +562,8 @@ export function mergePiSandboxConfigs(
           ...(project.filesystem?.additionalAllowRead ?? []),
         ]),
       ],
+      // Writable grants are global-only: a project config must not widen them.
+      additionalAllowWrite: [...trusted.filesystem.additionalAllowWrite],
     },
     network: {
       // Both configuration files are trusted policy inputs. Projects may add
@@ -625,6 +642,14 @@ export function loadPiSandboxConfig(
 
   const base = globalConfig ?? defaultPiSandboxConfig();
   if (projectRaw) {
+    if (
+      projectRaw.filesystem?.additionalAllowWrite !== undefined &&
+      projectRaw.filesystem.additionalAllowWrite.length > 0
+    ) {
+      throw new Error(
+        "invalid pi-sandbox configuration: filesystem.additionalAllowWrite is only allowed in the global config",
+      );
+    }
     return mergePiSandboxConfigs(base, projectRaw);
   }
   validatePiSandboxConfig(base);

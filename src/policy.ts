@@ -7,6 +7,7 @@ import {
   parse,
   relative,
   resolve,
+  sep,
 } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { SandboxRuntimeConfig } from "@anthropic-ai/sandbox-runtime";
@@ -126,8 +127,34 @@ export type SandboxPolicy = {
 
 export type CreateDefaultPolicyOptions = {
   additionalAllowRead?: readonly string[];
+  additionalAllowWrite?: readonly string[];
   network?: NetworkConfig;
 };
+
+/**
+ * Validate and normalize global writable grants. They are deliberately
+ * constrained: never the filesystem root, the home directory, or an ancestor
+ * of home. Deny rules (agent config, package root, workspace secrets) still
+ * take precedence over these grants.
+ */
+function resolveAdditionalAllowWrite(
+  paths: readonly string[],
+  home: string,
+): string[] {
+  return paths.map((path) => {
+    const resolved = resolve(path);
+    if (
+      resolved === parse(resolved).root ||
+      resolved === home ||
+      home.startsWith(`${resolved}${sep}`)
+    ) {
+      throw new Error(
+        `invalid pi-sandbox configuration: filesystem.additionalAllowWrite path is too broad: ${path}`,
+      );
+    }
+    return resolved;
+  });
+}
 
 export function isSecretDenyWriteBasename(name: string): boolean {
   if (WORKSPACE_SECRET_TEMPLATE_BASENAMES.has(name)) {
@@ -240,6 +267,10 @@ export function createDefaultPolicy(
   const packageIsInWorkspace =
     packageRelative === "" ||
     (!packageRelative.startsWith("..") && !isAbsolute(packageRelative));
+  const additionalAllowWrite = resolveAdditionalAllowWrite(
+    options.additionalAllowWrite ?? [],
+    home,
+  );
   return {
     filesystem: {
       denyRead,
@@ -251,8 +282,9 @@ export function createDefaultPolicy(
         join(home, ".config", "git", "config"),
         "/dev/null",
         ...(options.additionalAllowRead ?? []),
+        ...additionalAllowWrite,
       ],
-      allowWrite: [workspace, "/dev/null"],
+      allowWrite: [workspace, "/dev/null", ...additionalAllowWrite],
       denyWrite: [
         join(workspace, ".pi", "pi-auto-review.json"),
         join(workspace, PROJECT_PI_SANDBOX_CONFIG_PATH),
